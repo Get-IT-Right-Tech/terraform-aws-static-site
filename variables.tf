@@ -43,7 +43,7 @@ variable "wait_for_certificate" {
 # ---- Behaviour ----
 
 variable "content_security_policy" {
-  description = "Content-Security-Policy header. The default allows only the site's own files."
+  description = "Content-Security-Policy header. The default allows only the site's own files. Empty = send no CSP."
   type        = string
   default     = "default-src 'self'; script-src 'self'; style-src 'self'; img-src 'self' data:; font-src 'self'; connect-src 'self'; base-uri 'self'; form-action 'self'; frame-ancestors 'none'; object-src 'none'"
 }

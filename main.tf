@@ -163,9 +163,12 @@ resource "aws_cloudfront_response_headers_policy" "site" {
   name = "${var.name}-security-headers"
 
   security_headers_config {
-    content_security_policy {
-      content_security_policy = var.content_security_policy
-      override                = true
+    dynamic "content_security_policy" {
+      for_each = var.content_security_policy == "" ? [] : [1]
+      content {
+        content_security_policy = var.content_security_policy
+        override                = true
+      }
     }
     strict_transport_security {
       access_control_max_age_sec = 63072000

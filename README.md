@@ -36,6 +36,7 @@ Use a provider in `us-east-1`. CloudFront only reads certificates from that Regi
 | Variable | Use |
 |---|---|
 | `noindex`, `force_destroy` | Staging and proof-of-concept sites |
+| `content_security_policy = ""` | Send no CSP, e.g. for pages with inline scripts that haven't been tightened yet |
 | `attach_domain_names = false` | Build the site and certificate before moving a domain over from another distribution |
 | `github_subject_suffixes` | What can deploy. The default is `["ref:refs/heads/main"]`. For staging, use `["pull_request", "ref:refs/heads/*"]`. |
 | `github_owner_id`, `github_repo_id` | Also accept GitHub's immutable OIDC subject (`repo:owner@id/repo@id:...`) |
