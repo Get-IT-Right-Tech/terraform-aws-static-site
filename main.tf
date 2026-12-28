@@ -1,16 +1,17 @@
 data "aws_caller_identity" "current" {}
 
 locals {
-  bucket_name       = "${var.name}-site-${data.aws_caller_identity.current.account_id}"
-  has_domain        = length(var.domain_names) > 0
-  request_cert      = local.has_domain && var.acm_certificate_arn == ""
-  certificate_arn   = local.request_cert ? (var.wait_for_certificate ? aws_acm_certificate_validation.site[0].certificate_arn : aws_acm_certificate.site[0].arn) : var.acm_certificate_arn
-  use_domain        = local.has_domain && var.attach_domain_names
-  has_function      = var.viewer_request_function_code != ""
-  has_deploy_role   = var.github_repo != ""
-  github_owner      = local.has_deploy_role ? split("/", var.github_repo)[0] : ""
-  github_name       = local.has_deploy_role ? split("/", var.github_repo)[1] : ""
-  has_immutable_ids = var.github_owner_id != null && var.github_repo_id != null
+  bucket_name        = "${var.name}-site-${data.aws_caller_identity.current.account_id}"
+  has_domain         = length(var.domain_names) > 0
+  request_cert       = local.has_domain && var.acm_certificate_arn == ""
+  certificate_arn    = local.request_cert ? (var.wait_for_certificate ? aws_acm_certificate_validation.site[0].certificate_arn : aws_acm_certificate.site[0].arn) : var.acm_certificate_arn
+  use_domain         = local.has_domain && var.attach_domain_names
+  has_function       = var.viewer_request_function_code != ""
+  has_deploy_role    = var.github_repo != ""
+  github_owner       = local.has_deploy_role ? split("/", var.github_repo)[0] : ""
+  github_name        = local.has_deploy_role ? split("/", var.github_repo)[1] : ""
+  permissions_policy = "camera=(), microphone=(), geolocation=(), payment=()"
+  has_immutable_ids  = var.github_owner_id != null && var.github_repo_id != null
   github_subjects = concat(
     [for s in var.github_subject_suffixes : "repo:${var.github_repo}:${s}"],
     local.has_immutable_ids ? [for s in var.github_subject_suffixes : "repo:${local.github_owner}@${var.github_owner_id}/${local.github_name}@${var.github_repo_id}:${s}"] : [],
@@ -159,6 +160,8 @@ resource "aws_cloudfront_function" "viewer_request" {
   code    = var.viewer_request_function_code
 }
 
+# Kept but not used with free_plan_waf, so turning that on or off never has to
+# delete a policy CloudFront still counts as in use.
 resource "aws_cloudfront_response_headers_policy" "site" {
   name = "${var.name}-security-headers"
 
@@ -192,7 +195,7 @@ resource "aws_cloudfront_response_headers_policy" "site" {
   custom_headers_config {
     items {
       header   = "Permissions-Policy"
-      value    = "camera=(), microphone=(), geolocation=(), payment=()"
+      value    = local.permissions_policy
       override = true
     }
 
@@ -217,9 +220,11 @@ resource "aws_cloudfront_distribution" "site" {
   http_version        = "http2and3"
   comment             = var.comment != "" ? var.comment : "${var.name} site"
   default_root_object = "index.html"
-  price_class         = var.price_class
-  aliases             = local.use_domain ? var.domain_names : []
-  tags                = var.tags
+  # The Free plan needs every edge location. Its price does not depend on them.
+  price_class = var.free_plan_waf ? "PriceClass_All" : var.price_class
+  web_acl_id  = one(aws_wafv2_web_acl.edge[*].arn)
+  aliases     = local.use_domain ? var.domain_names : []
+  tags        = var.tags
 
   origin {
     domain_name              = aws_s3_bucket.site.bucket_regional_domain_name
@@ -234,13 +239,21 @@ resource "aws_cloudfront_distribution" "site" {
     cached_methods             = ["GET", "HEAD"]
     compress                   = true
     cache_policy_id            = data.aws_cloudfront_cache_policy.optimized.id
-    response_headers_policy_id = aws_cloudfront_response_headers_policy.site.id
+    response_headers_policy_id = var.free_plan_waf ? data.aws_cloudfront_response_headers_policy.managed_security[0].id : aws_cloudfront_response_headers_policy.site.id
 
     dynamic "function_association" {
       for_each = local.has_function ? [1] : []
       content {
         event_type   = "viewer-request"
         function_arn = aws_cloudfront_function.viewer_request[0].arn
+      }
+    }
+
+    dynamic "function_association" {
+      for_each = var.free_plan_waf ? [1] : []
+      content {
+        event_type   = "viewer-response"
+        function_arn = aws_cloudfront_function.response_headers[0].arn
       }
     }
   }
