@@ -73,6 +73,12 @@ resource "aws_wafv2_web_acl" "edge" {
     metric_name                = "${var.name}-edge"
     sampled_requests_enabled   = true
   }
+
+  # Makes Terraform take this off the distribution before deleting it. AWS
+  # refuses to delete it while it is in use.
+  lifecycle {
+    create_before_destroy = true
+  }
 }
 
 # The Free plan allows only AWS managed response headers policies. This one
@@ -112,4 +118,9 @@ resource "aws_cloudfront_function" "response_headers" {
       return response;
     }
   JS
+
+  # As above: detach first, then delete.
+  lifecycle {
+    create_before_destroy = true
+  }
 }

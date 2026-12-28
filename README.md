@@ -8,7 +8,7 @@ Maintained by [Get IT Right Tech](https://getitright.tech).
 
 ```hcl
 module "site" {
-  source = "git::https://github.com/Get-IT-Right-Tech/terraform-aws-static-site.git?ref=v1.2.0"
+  source = "git::https://github.com/Get-IT-Right-Tech/terraform-aws-static-site.git?ref=v1.2.1"
 
   name         = "example"
   domain_names = ["example.com", "www.example.com"]
