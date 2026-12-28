@@ -72,6 +72,23 @@ variable "price_class" {
   default     = "PriceClass_100"
 }
 
+variable "free_plan_waf" {
+  description = "Put a web ACL in front of the site and meet the other requirements of CloudFront's flat-rate Free plan. Subscribe the distribution in the CloudFront console afterwards: until then the web ACL is billed at pay-as-you-go rates. Overrides price_class."
+  type        = bool
+  default     = false
+}
+
+variable "waf_rate_limit" {
+  description = "With free_plan_waf: requests allowed per IP address in 5 minutes. Many phones can share one mobile network address, so leave room."
+  type        = number
+  default     = 2000
+
+  validation {
+    condition     = var.waf_rate_limit >= 10
+    error_message = "AWS WAF needs a limit of at least 10."
+  }
+}
+
 variable "noncurrent_version_days" {
   description = "Days to keep replaced file versions, for rollbacks."
   type        = number

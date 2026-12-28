@@ -20,6 +20,11 @@ output "distribution_domain" {
   value       = aws_cloudfront_distribution.site.domain_name
 }
 
+output "web_acl_arn" {
+  description = "Web ACL in front of the site, or null without free_plan_waf."
+  value       = one(aws_wafv2_web_acl.edge[*].arn)
+}
+
 output "certificate_arn" {
   value = local.has_domain ? (local.request_cert ? aws_acm_certificate.site[0].arn : var.acm_certificate_arn) : null
 }
