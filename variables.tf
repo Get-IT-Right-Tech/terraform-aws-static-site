@@ -89,6 +89,60 @@ variable "waf_rate_limit" {
   }
 }
 
+# ---- API route ----
+
+variable "api_path" {
+  description = "Serve a Lambda function URL under this path of the site, e.g. /api/form. Covers the path and everything under it. Empty = no API route. The function must use AWS_IAM auth and allow this distribution (distribution_arn)."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.api_path == "" || can(regex("^(/[a-z0-9-]+)+$", var.api_path))
+    error_message = "api_path must start with / and have no trailing slash, e.g. /api/form."
+  }
+}
+
+variable "api_origin_url" {
+  description = "The Lambda function URL behind api_path, e.g. https://abc123.lambda-url.us-east-1.on.aws/."
+  type        = string
+  default     = ""
+
+  validation {
+    condition     = var.api_path == "" || can(regex("^https://[a-z0-9]+\\.lambda-url\\.[a-z0-9-]+\\.on\\.aws/?$", var.api_origin_url))
+    error_message = "api_origin_url must be a Lambda function URL when api_path is set."
+  }
+}
+
+variable "api_waf_rate_limit" {
+  description = "With free_plan_waf and api_path: requests to the API allowed per IP address in 5 minutes."
+  type        = number
+  default     = 100
+
+  validation {
+    condition     = var.api_waf_rate_limit >= 10
+    error_message = "AWS WAF needs a limit of at least 10."
+  }
+}
+
+# ---- Publisher ----
+
+variable "publisher_role_arns" {
+  description = "IAM roles, in this or another account, that may write to publisher_paths in the bucket, e.g. a function that rewrites pages when stock changes. The roles must already exist."
+  type        = list(string)
+  default     = []
+}
+
+variable "publisher_paths" {
+  description = "What publisher_role_arns may write and delete, as S3 key patterns, e.g. [\"*.html\", \"data/*\"]."
+  type        = list(string)
+  default     = []
+
+  validation {
+    condition     = length(var.publisher_role_arns) == 0 || length(var.publisher_paths) > 0
+    error_message = "Say what the publisher may write in publisher_paths."
+  }
+}
+
 variable "noncurrent_version_days" {
   description = "Days to keep replaced file versions, for rollbacks."
   type        = number
