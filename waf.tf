@@ -68,6 +68,49 @@ resource "aws_wafv2_web_acl" "edge" {
     }
   }
 
+  # The fifth and last rule the Free plan allows.
+  dynamic "rule" {
+    for_each = local.has_api ? [1] : []
+    content {
+      name     = "rate-limit-api"
+      priority = 4
+
+      action {
+        block {}
+      }
+
+      statement {
+        rate_based_statement {
+          limit                 = var.api_waf_rate_limit
+          evaluation_window_sec = 300
+          aggregate_key_type    = "IP"
+
+          scope_down_statement {
+            byte_match_statement {
+              positional_constraint = "STARTS_WITH"
+              search_string         = var.api_path
+
+              field_to_match {
+                uri_path {}
+              }
+
+              text_transformation {
+                priority = 0
+                type     = "NORMALIZE_PATH"
+              }
+            }
+          }
+        }
+      }
+
+      visibility_config {
+        cloudwatch_metrics_enabled = true
+        metric_name                = "${var.name}-rate-limit-api"
+        sampled_requests_enabled   = true
+      }
+    }
+  }
+
   visibility_config {
     cloudwatch_metrics_enabled = true
     metric_name                = "${var.name}-edge"

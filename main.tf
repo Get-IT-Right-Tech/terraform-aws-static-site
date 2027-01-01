@@ -11,7 +11,10 @@ locals {
   github_owner       = local.has_deploy_role ? split("/", var.github_repo)[0] : ""
   github_name        = local.has_deploy_role ? split("/", var.github_repo)[1] : ""
   permissions_policy = "camera=(), microphone=(), geolocation=(), payment=()"
-  has_immutable_ids  = var.github_owner_id != null && var.github_repo_id != null
+  # api_path is the switch, not api_origin_url: the URL of a function created in
+  # the same apply isn't known while planning.
+  has_api           = var.api_path != ""
+  has_immutable_ids = var.github_owner_id != null && var.github_repo_id != null
   github_subjects = concat(
     [for s in var.github_subject_suffixes : "repo:${var.github_repo}:${s}"],
     local.has_immutable_ids ? [for s in var.github_subject_suffixes : "repo:${local.github_owner}@${var.github_owner_id}/${local.github_name}@${var.github_repo_id}:${s}"] : [],
@@ -90,6 +93,36 @@ data "aws_iam_policy_document" "bucket" {
       test     = "StringEquals"
       variable = "AWS:SourceArn"
       values   = [aws_cloudfront_distribution.site.arn]
+    }
+  }
+
+  # A role that rewrites some of the pages itself, e.g. a shop's publisher. It
+  # can be in another account, and needs the same permissions in its own policy.
+  dynamic "statement" {
+    for_each = length(var.publisher_role_arns) > 0 ? [1] : []
+    content {
+      sid       = "PublisherWrite"
+      actions   = ["s3:PutObject", "s3:DeleteObject"]
+      resources = [for p in var.publisher_paths : "${aws_s3_bucket.site.arn}/${p}"]
+
+      principals {
+        type        = "AWS"
+        identifiers = var.publisher_role_arns
+      }
+    }
+  }
+
+  dynamic "statement" {
+    for_each = length(var.publisher_role_arns) > 0 ? [1] : []
+    content {
+      sid       = "PublisherList"
+      actions   = ["s3:ListBucket"]
+      resources = [aws_s3_bucket.site.arn]
+
+      principals {
+        type        = "AWS"
+        identifiers = var.publisher_role_arns
+      }
     }
   }
 
@@ -258,6 +291,45 @@ resource "aws_cloudfront_distribution" "site" {
     }
   }
 
+  # Optional: a Lambda function URL served under the site's own address, so the
+  # web ACL sees every request to it.
+  dynamic "origin" {
+    for_each = local.has_api ? [1] : []
+    content {
+      domain_name              = trimsuffix(trimprefix(var.api_origin_url, "https://"), "/")
+      origin_id                = "api"
+      origin_access_control_id = aws_cloudfront_origin_access_control.api[0].id
+
+      custom_origin_config {
+        http_port              = 80
+        https_port             = 443
+        origin_protocol_policy = "https-only"
+        origin_ssl_protocols   = ["TLSv1.2"]
+      }
+    }
+  }
+
+  # No response headers function or policy here: the site's CSP would replace
+  # the one the function sends with its own pages.
+  dynamic "ordered_cache_behavior" {
+    for_each = local.has_api ? [1] : []
+    content {
+      path_pattern             = "${var.api_path}*"
+      target_origin_id         = "api"
+      viewer_protocol_policy   = "https-only"
+      allowed_methods          = ["GET", "HEAD", "OPTIONS", "PUT", "POST", "PATCH", "DELETE"]
+      cached_methods           = ["GET", "HEAD"]
+      compress                 = true
+      cache_policy_id          = data.aws_cloudfront_cache_policy.disabled[0].id
+      origin_request_policy_id = data.aws_cloudfront_origin_request_policy.all_but_host[0].id
+
+      function_association {
+        event_type   = "viewer-request"
+        function_arn = aws_cloudfront_function.api[0].arn
+      }
+    }
+  }
+
   # The bucket is private, so S3 answers a missing file with 403.
   dynamic "custom_error_response" {
     for_each = [403, 404]
@@ -280,6 +352,56 @@ resource "aws_cloudfront_distribution" "site" {
     acm_certificate_arn            = local.has_domain ? local.certificate_arn : null
     ssl_support_method             = local.has_domain ? "sni-only" : null
     minimum_protocol_version       = local.has_domain ? "TLSv1.2_2021" : null
+  }
+}
+
+# ---- Optional: an API route to a Lambda function URL ----
+
+data "aws_cloudfront_cache_policy" "disabled" {
+  count = local.has_api ? 1 : 0
+  name  = "Managed-CachingDisabled"
+}
+
+# The function URL needs its own Host header for the signature to match.
+data "aws_cloudfront_origin_request_policy" "all_but_host" {
+  count = local.has_api ? 1 : 0
+  name  = "Managed-AllViewerExceptHostHeader"
+}
+
+resource "aws_cloudfront_origin_access_control" "api" {
+  count = local.has_api ? 1 : 0
+
+  name                              = "${var.name}-api"
+  description                       = "CloudFront signs requests to the ${var.name} API function"
+  origin_access_control_origin_type = "lambda"
+  signing_behavior                  = "always"
+  signing_protocol                  = "sigv4"
+
+  lifecycle {
+    create_before_destroy = true
+  }
+}
+
+# The function sees CloudFront's address and its own host name. These two
+# headers carry the visitor's, and replace anything the visitor sent.
+resource "aws_cloudfront_function" "api" {
+  count = local.has_api ? 1 : 0
+
+  name    = "${var.name}-api-request"
+  runtime = "cloudfront-js-2.0"
+  comment = "${var.name} API visitor headers"
+  publish = true
+  code    = <<-JS
+    function handler(event) {
+      var request = event.request;
+      request.headers['x-site-viewer-ip'] = { value: event.viewer.ip };
+      request.headers['x-site-host'] = { value: request.headers.host.value };
+      return request;
+    }
+  JS
+
+  lifecycle {
+    create_before_destroy = true
   }
 }
 

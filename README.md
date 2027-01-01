@@ -8,7 +8,7 @@ Maintained by [Get IT Right Tech](https://getitright.tech).
 
 ```hcl
 module "site" {
-  source = "git::https://github.com/Get-IT-Right-Tech/terraform-aws-static-site.git?ref=v1.2.1"
+  source = "git::https://github.com/Get-IT-Right-Tech/terraform-aws-static-site.git?ref=v1.3.0"
 
   name         = "example"
   domain_names = ["example.com", "www.example.com"]
@@ -29,6 +29,7 @@ Use a provider in `us-east-1`. CloudFront only reads certificates from that Regi
 | Response headers policy | CSP, HSTS, nosniff, frame DENY, referrer and permissions policies. `noindex = true` adds `X-Robots-Tag`. |
 | CloudFront Function | Only if `viewer_request_function_code` is set |
 | WAF web ACL and headers function | Only if `free_plan_waf = true` |
+| API route | Only if `api_path` is set. Signs requests to a Lambda function URL (see below). |
 | ACM certificate | Only if `domain_names` is set without `acm_certificate_arn`. Create the records from `certificate_validation_records` in your DNS. |
 | IAM deploy role | Only if `github_repo` is set. Can sync the bucket and invalidate the cache, nothing else. |
 
@@ -57,6 +58,26 @@ Before you turn it on:
 - CloudFront doesn't run that function on error responses, so the not-found page has no CSP.
 - Blocked requests get the not-found page with a 404 status.
 - To turn it off, cancel the plan in the console first.
+
+## API route
+
+`api_path` and `api_origin_url` put a Lambda function URL under the site's own address, so the web ACL covers it and the function needs no public address.
+
+```hcl
+  api_path       = "/api/form"
+  api_origin_url = "https://abc123.lambda-url.us-east-1.on.aws/"
+```
+
+- CloudFront signs each request with Origin Access Control. Give the function URL `AWS_IAM` auth and allow `distribution_arn` to call it (`lambda:InvokeFunctionUrl` and `lambda:InvokeFunction`).
+- Browsers must send the SHA-256 of the body, in hex, in an `x-amz-content-sha256` header with every POST or PUT.
+- `x-site-viewer-ip` and `x-site-host` carry the visitor's address and the site's name to the function.
+- A 403 or 404 from the function is replaced by `not_found_page`. Answer with other codes, and treat an answer that isn't JSON as a failure.
+- With `free_plan_waf` it adds a fifth rule, `api_waf_rate_limit` requests per address in 5 minutes. Five is the most the Free plan allows.
+- Nothing under the path is cached.
+
+## Letting a function rewrite pages
+
+`publisher_role_arns` and `publisher_paths` let a role in this or another account write some of the files, e.g. a shop's product pages. Keep those paths out of `aws s3 sync --delete` when you deploy, or the sync deletes them.
 
 All inputs are in [variables.tf](variables.tf) and outputs in [outputs.tf](outputs.tf).
 
